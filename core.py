@@ -1034,3 +1034,104 @@ def ensure_text_layer(pdf_bytes: bytes, languages: list[str] | None = None) -> t
             return pdf_bytes, False
         run_ocr(str(src), str(dst), languages, deskew=False, rotate=True, force=False)
         return dst.read_bytes(), True
+
+
+# ---------------------------------------------------------------- compare
+
+def _words(pdf_bytes: bytes) -> list[dict]:
+    """All words in reading order with page number and position."""
+    out = []
+    with fitz.open(stream=pdf_bytes, filetype="pdf") as document:
+        if document.needs_pass:
+            raise ValueError("This PDF is password-protected. Unlock it first.")
+        for page in document:
+            for x0, y0, x1, y1, text, block, line, word in page.get_text("words", sort=True):
+                if text.strip():
+                    out.append({"page": page.number, "rect": (x0, y0, x1, y1), "text": text})
+    return out
+
+
+def _norm(text: str, loose: bool) -> str:
+    import re
+
+    if not loose:
+        return text
+    return re.sub(r"[^\w$%./-]", "", text.lower())
+
+
+def _has_number(text: str) -> bool:
+    return any(ch.isdigit() for ch in text)
+
+
+def _mark(pdf_bytes: bytes, marks: dict[int, list], color: tuple[float, float, float]) -> bytes:
+    with fitz.open(stream=pdf_bytes, filetype="pdf") as document:
+        for page_number, rects in marks.items():
+            page = document[page_number]
+            for rect in rects:
+                annot = page.add_highlight_annot(fitz.Rect(rect))
+                annot.set_colors(stroke=color)
+                annot.set_opacity(0.45)
+                annot.update()
+        return document.tobytes(garbage=3, deflate=True)
+
+
+def compare_pdfs(old_bytes: bytes, new_bytes: bytes, loose: bool = False, max_words: int = 80000) -> dict:
+    """Word-level comparison of two PDFs (text layer). Returns highlighted copies and a change list."""
+    import difflib
+
+    old_words, new_words = _words(old_bytes), _words(new_bytes)
+    if len(old_words) + len(new_words) > max_words:
+        raise ValueError("These PDFs are too long to compare here. Split them into smaller parts first.")
+    a = [_norm(w["text"], loose) for w in old_words]
+    b = [_norm(w["text"], loose) for w in new_words]
+    matcher = difflib.SequenceMatcher(None, a, b, autojunk=False)
+
+    changes = []
+    old_marks: dict[int, list] = {}
+    new_marks: dict[int, list] = {}
+    added = removed = 0
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        before = " ".join(w["text"] for w in old_words[i1:i2])
+        after = " ".join(w["text"] for w in new_words[j1:j2])
+        for w in old_words[i1:i2]:
+            old_marks.setdefault(w["page"], []).append(w["rect"])
+        for w in new_words[j1:j2]:
+            new_marks.setdefault(w["page"], []).append(w["rect"])
+        removed += i2 - i1
+        added += j2 - j1
+        kind = {"replace": "Changed", "delete": "Removed", "insert": "Added"}[tag]
+        context = " ".join(w["text"] for w in new_words[max(0, j1 - 4):j1]) or \
+            " ".join(w["text"] for w in old_words[max(0, i1 - 4):i1])
+        page_new = new_words[j1]["page"] + 1 if j1 < len(new_words) else (new_words[-1]["page"] + 1 if new_words else None)
+        page_old = old_words[i1]["page"] + 1 if i1 < len(old_words) else (old_words[-1]["page"] + 1 if old_words else None)
+        changes.append({
+            "type": kind, "before": before, "after": after, "context": context,
+            "page_old": page_old, "page_new": page_new,
+            "numbers": _has_number(before) or _has_number(after),
+        })
+
+    similarity = round(matcher.ratio() * 100, 1) if (a or b) else 100.0
+    return {
+        "changes": changes,
+        "added_words": added,
+        "removed_words": removed,
+        "similarity": similarity,
+        "old_marked": _mark(old_bytes, old_marks, (0.94, 0.27, 0.27)) if old_marks else old_bytes,
+        "new_marked": _mark(new_bytes, new_marks, (0.13, 0.77, 0.37)) if new_marks else new_bytes,
+        "old_words": len(old_words),
+        "new_words": len(new_words),
+    }
+
+
+def changes_csv(changes: list[dict]) -> bytes:
+    import csv
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["#", "Type", "Before (original)", "After (revised)", "Page (original)", "Page (revised)", "Has numbers"])
+    for index, change in enumerate(changes, start=1):
+        writer.writerow([index, change["type"], change["before"], change["after"], change["page_old"],
+                         change["page_new"], "yes" if change["numbers"] else ""])
+    return buffer.getvalue().encode("utf-8-sig")

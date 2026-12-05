@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 from pathlib import Path
 
 import streamlit as st
@@ -39,6 +40,12 @@ html, body, [data-testid="stAppViewContainer"], [data-testid="stMarkdownContaine
 .dl-chip { display:inline-block; padding:.35rem .75rem; border-radius:999px; background:var(--blue-soft); color:var(--blue); font-size:.8rem; font-weight:700; margin-bottom:.9rem; }
 h1.dl-h1, .dl-h1 { font-family:Inter, sans-serif !important; font-size:clamp(2.2rem,4.6vw,3.4rem) !important; line-height:1.04 !important; letter-spacing:-.035em; font-weight:800 !important; color:#111827 !important; margin:0 0 1rem; padding:0 !important; }
 .dl-h1 .dl-accent { color:var(--blue) !important; }
+.dl-numlist { display:flex; flex-direction:column; gap:.4rem; margin:.25rem 0 1rem; }
+.dl-numchg { display:flex; align-items:center; gap:.6rem; padding:.55rem .8rem; background:#fff; border:1px solid #E5E7EB; border-radius:10px; font-size:.92rem; }
+.dl-numchg .dl-ctx { color:#6B7280; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dl-numchg .dl-old { background:#FEE2E2; color:#B91C1C; padding:.1rem .45rem; border-radius:6px; text-decoration:line-through; font-family:'JetBrains Mono',monospace; }
+.dl-numchg .dl-new { background:#DCFCE7; color:#166534; padding:.1rem .45rem; border-radius:6px; font-weight:700; font-family:'JetBrains Mono',monospace; }
+.dl-numchg .dl-arrow { color:#9CA3AF; }
 [class*="st-key-sticky_"] { position:sticky; top:1rem; z-index:2; }
 [data-testid="stHeaderActionElements"] { display:none !important; }
 h1.dl-tool-title { font-family:Inter, sans-serif !important; font-weight:800 !important; padding:0 !important; }
@@ -91,6 +98,7 @@ ICONS = {
     "table": "M3 5h18v14H3zM3 10h18M9 5v14M15 5v14",
     "merge": "M8 3v6a4 4 0 0 0 4 4a4 4 0 0 1 4 4v4M16 3v6M12 13v8",
     "split": "M12 3v18M5 8l-3 4 3 4M19 8l3 4-3 4",
+    "compare": "M4 4h7v16H4zM13 4h7v16h-7M7 8h2M7 12h2M16 8h2M16 12h2M16 16h2",
     "rot": "M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5",
     "zip": "M4 14l8 6 8-6M4 10l8-6 8 6M12 4v16",
     "lock": "M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4",
@@ -133,6 +141,9 @@ TOOLS = [
     {"id": "organize", "cat": "Organize", "name": "Reorder & rotate", "icon": "rot", "live": True,
      "desc": "Fix sideways or out-of-order pages.",
      "long": "Rotate, reorder or remove pages. Check the thumbnails, set each page, then save a new PDF."},
+    {"id": "compare", "cat": "Organize", "name": "Compare PDFs", "icon": "compare", "hot": True, "live": True,
+     "desc": "See exactly what changed between two versions.",
+     "long": "Upload the original and the revised file. Every added, removed or changed word is highlighted side by side, and changed numbers like rates and dates are listed first. Scans work too."},
     {"id": "cropp", "cat": "Organize", "name": "Crop pages", "icon": "crop", "live": True,
      "desc": "Trim margins and fax borders.",
      "long": "Trim the edges of every page or a single page. The preview shows exactly what stays."},
@@ -1300,11 +1311,100 @@ def tool_redact() -> None:
         pdf_result(saved["pdf"], f"{stem(upload.name)}_redacted.pdf", "Redacted", detail, "redact")
 
 
+# --------------------------------------------------------------------------- compare
+def tool_compare() -> None:
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        st.markdown('<div class="dl-label">Original (older version)</div>', unsafe_allow_html=True)
+        old = pdf_upload("cmp_old")
+    with c2:
+        st.markdown('<div class="dl-label">Revised (newer version)</div>', unsafe_allow_html=True)
+        new = pdf_upload("cmp_new")
+    if not (old and new):
+        st.info("Upload both versions, for example the first rate confirmation and the updated one.")
+        return
+    for f in (old, new):
+        if page_count_or_error(f.getvalue(), f.name) is None:
+            return
+    loose = st.checkbox("Ignore capital letters and punctuation", value=False, key="cmp_loose",
+                        help="Useful when a broker re-typed the document and only the wording style changed.")
+    signature = result_signature(old.name, old.size, new.name, new.size, loose)
+    if st.button("Compare PDFs", type="primary", use_container_width=True):
+        try:
+            with st.spinner("Reading both files (running OCR on scans) and comparing every word…"):
+                old_data, old_ocr = core.ensure_text_layer(old.getvalue())
+                new_data, new_ocr = core.ensure_text_layer(new.getvalue())
+                result = core.compare_pdfs(old_data, new_data, loose=loose)
+            st.session_state["cmp_result"] = {"sig": signature, "ocr": old_ocr or new_ocr, **result}
+        except Exception as exc:
+            st.error(f"Could not compare: {exc}")
+    saved = st.session_state.get("cmp_result")
+    if not saved or saved["sig"] != signature:
+        return
+    changes = saved["changes"]
+    if saved["old_words"] == 0 or saved["new_words"] == 0:
+        st.warning("One of the files has no readable text, even after OCR, so there is nothing to compare.")
+        return
+    if not changes:
+        success_box("No differences found", "Every word matches between the two files.")
+        return
+    numbers = [c for c in changes if c["numbers"]]
+    success_box(f"{len(changes)} difference{'s' if len(changes) != 1 else ''} found",
+                "Red marks what was removed from the original. Green marks what is new in the revised file."
+                + (" Scanned pages were read with OCR first." if saved["ocr"] else ""))
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Changes", len(changes))
+    m2.metric("Numbers changed", len(numbers))
+    m3.metric("Words added / removed", f"+{saved['added_words']} / −{saved['removed_words']}")
+    m4.metric("Match", f"{saved['similarity']}%")
+    if numbers:
+        st.markdown('<div class="dl-label">Numbers that changed (rates, dates, weights, references)</div>',
+                    unsafe_allow_html=True)
+        rows = "".join(
+            f'<div class="dl-numchg"><span class="dl-ctx">{html.escape(c["context"][-60:])}</span>'
+            f'<span class="dl-old">{html.escape(c["before"] or "—")}</span><span class="dl-arrow">→</span>'
+            f'<span class="dl-new">{html.escape(c["after"] or "—")}</span></div>'
+            for c in numbers[:12])
+        st.markdown(f'<div class="dl-numlist">{rows}</div>', unsafe_allow_html=True)
+        if len(numbers) > 12:
+            st.caption(f"Showing 12 of {len(numbers)} number changes. See the full list below.")
+    d1, d2, d3 = st.columns(3)
+    d1.download_button("Revised PDF with highlights", saved["new_marked"], f"{stem(new.name)}_changes.pdf",
+                       "application/pdf", type="primary", use_container_width=True, key="cmp_dl_new")
+    d2.download_button("Original PDF with highlights", saved["old_marked"], f"{stem(old.name)}_changes.pdf",
+                       "application/pdf", use_container_width=True, key="cmp_dl_old")
+    d3.download_button("Change report (.csv)", core.changes_csv(changes), f"{stem(new.name)}_change_report.csv",
+                       "text/csv", use_container_width=True, key="cmp_dl_csv")
+    old_pages, new_pages = core.pdf_page_count(saved["old_marked"]), core.pdf_page_count(saved["new_marked"])
+    pages_with_changes = sorted({c["page_new"] for c in changes if c["page_new"]})
+    start = pages_with_changes[0] if pages_with_changes else 1
+    page = st.number_input("Page", 1, max(old_pages, new_pages), min(start, max(old_pages, new_pages)),
+                           key="cmp_page") if max(old_pages, new_pages) > 1 else 1
+    p1, p2 = st.columns(2, gap="medium")
+    with p1:
+        if page <= old_pages:
+            st.image(page_png(saved["old_marked"], int(page), 1.2), caption=f"Original · page {int(page)}",
+                     use_container_width=True)
+        else:
+            st.caption("The original has no page here.")
+    with p2:
+        if page <= new_pages:
+            st.image(page_png(saved["new_marked"], int(page), 1.2), caption=f"Revised · page {int(page)}",
+                     use_container_width=True)
+        else:
+            st.caption("The revised file has no page here.")
+    with st.expander(f"All {len(changes)} changes", expanded=len(changes) <= 15):
+        st.dataframe(
+            [{"#": i, "Type": c["type"], "Before": c["before"], "After": c["after"],
+              "Page": c["page_new"] or c["page_old"]} for i, c in enumerate(changes, start=1)],
+            use_container_width=True, hide_index=True)
+
+
 TOOL_VIEWS = {"ocr": tool_ocr, "batch": tool_batch, "img": tool_img, "area": tool_area,
               "rc": tool_rc, "word": tool_word, "excel": tool_excel,
               "merge": tool_merge, "split": tool_split, "organize": tool_organize, "cropp": tool_crop,
               "compress": tool_compress, "protect": tool_protect, "unlock": tool_unlock, "sign": tool_sign,
-              "fill": tool_fill, "redact": tool_redact}
+              "fill": tool_fill, "redact": tool_redact, "compare": tool_compare}
 
 # --------------------------------------------------------------------------- page
 header()
