@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://doclane.streamlit.app"><img alt="Live app" src="https://img.shields.io/badge/live%20app-doclane.streamlit.app-2F5BFF?style=for-the-badge&logo=streamlit&logoColor=white"></a>
-  <img alt="17 tools" src="https://img.shields.io/badge/tools-17-111827?style=for-the-badge">
+  <img alt="18 tools" src="https://img.shields.io/badge/tools-18-111827?style=for-the-badge">
   <img alt="Nothing saved" src="https://img.shields.io/badge/files-never%20saved-16A34A?style=for-the-badge">
 </p>
 
@@ -61,6 +61,7 @@ Brokers send rate confirmations, BOLs and PODs as **scans, phone photos and imag
       </ul>
       <h4>📑 Organize</h4>
       <ul>
+        <li><b>Compare PDFs</b>: spot every changed word, rate and date between two versions</li>
         <li><b>Merge</b> RC, BOL and POD into one file</li>
         <li><b>Split &amp; extract</b> pages by range</li>
         <li><b>Reorder &amp; rotate</b> with thumbnails</li>
@@ -95,6 +96,11 @@ Upload a scanned or image-only PDF and get the same pages back with a real text 
 
 <p align="center"><img src="docs/img/ocr.png" alt="Make PDF searchable results with readability score" width="92%"></p>
 
+### Catch the rate that quietly changed
+Upload the original rate confirmation and the "updated" one. DocLane compares every word, highlights additions in green and removals in red side by side, and puts **changed numbers first**: rates, dates, detention, accessorials. Download both highlighted PDFs or a CSV change report. Scans work too.
+
+<p align="center"><img src="docs/img/compare.png" alt="Compare two versions of a rate confirmation" width="92%"></p>
+
 ### Fill and sign carrier packets in minutes
 DocLane finds every fillable field, labels it, and previews your answers live. Drop a typed or image signature on the line, then flatten the form so nothing can be changed.
 
@@ -105,7 +111,7 @@ Most "redactions" are black boxes drawn over text that can still be copied. DocL
 
 <p align="center"><img src="docs/img/redact.png" alt="Redact bank account, routing, SSN, EIN and card numbers" width="92%"></p>
 
-### 17 tools, one clean home page
+### 18 tools, one clean home page
 
 <p align="center"><img src="docs/img/grid.png" alt="DocLane tool grid" width="92%"></p>
 

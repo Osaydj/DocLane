@@ -1351,7 +1351,8 @@ def tool_compare() -> None:
     numbers = [c for c in changes if c["numbers"]]
     success_box(f"{len(changes)} difference{'s' if len(changes) != 1 else ''} found",
                 "Red marks what was removed from the original. Green marks what is new in the revised file."
-                + (" Scanned pages were read with OCR first." if saved["ocr"] else ""))
+                + (" Scanned pages were read with OCR first, so a tiny misread (like l vs I) can show up as a change."
+                   if saved["ocr"] else ""))
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Changes", len(changes))
     m2.metric("Numbers changed", len(numbers))
